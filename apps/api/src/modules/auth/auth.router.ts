@@ -4,7 +4,7 @@ import { validate } from '@middleware/validate.middleware'
 import { requireAuth } from '@middleware/auth.middleware'
 import * as ctrl from './auth.controller'
 
-export const authRouter = Router()
+export const authRouter: Router = Router()
 
 const phoneSchema = z.object({
   phone: z.string().regex(/^[6-9]\d{9}$/, 'Invalid Indian mobile number'),

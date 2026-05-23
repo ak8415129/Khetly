@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { authService } from './auth.service'
 import { useAuthStore } from './auth.store'
-import type { OtpSendPayload, UserRole } from '@khetly/types'
+import type { UserRole } from '@khetly/types'
 
 export const authKeys = {
   me: ['auth', 'me'] as const,
@@ -15,7 +15,7 @@ export function useSendOtp() {
   const setOtpContext = useAuthStore((s) => s.setOtpContext)
 
   return useMutation({
-    mutationFn: async (payload: OtpSendPayload & { role: UserRole }) => {
+    mutationFn: async (payload: { phone: string; role: UserRole }) => {
       setOtpContext(payload.phone, payload.role)
       return authService.sendOtp({ phone: payload.phone, role: payload.role })
     },
@@ -41,12 +41,30 @@ export function useVerifyOtp() {
 
   return useMutation({
     mutationFn: (payload: { phone: string; otp: string }) =>
-      authService.verifyOtp({ phone: payload.phone, otp: payload.otp, role: otpRole ?? 'RENTER' }),
-    onSuccess: ({ user, tokens, isNewUser }) => {
+      authService.verifyOtp({
+        phone: payload.phone,
+        otp: payload.otp,
+        role: otpRole ?? 'RENTER',
+      }),
+
+    onSuccess: (response) => {
+      // apiClient unwraps { success, data } → response IS { user, tokens, isNewUser }
+      const user = response?.user ?? response
+      const tokens = response?.tokens
+      const isNewUser = response?.isNewUser ?? false
+
+      if (!user || !user.phone) {
+        toast.error('Login failed — unexpected response. Please try again.')
+        return
+      }
+
       setUser(user, tokens)
       clearOtpContext()
       queryClient.setQueryData(authKeys.me, user)
+
       toast.success(`Welcome${user.name ? `, ${user.name}` : ''}! 🌾`)
+
+      // Route based on role and new user status
       if (isNewUser && user.role === 'FARMER') {
         navigate('/farmer/onboarding', { replace: true })
       } else if (isNewUser) {
@@ -57,6 +75,7 @@ export function useVerifyOtp() {
         navigate('/explore', { replace: true })
       }
     },
+
     onError: (err: Error) => {
       toast.error(err.message ?? 'Invalid OTP. Please try again.')
     },
@@ -80,9 +99,10 @@ export function useLogout() {
   })
 }
 
-// ─── Current user — no select side-effect to avoid infinite loop ──────────────
+// ─── Current user ─────────────────────────────────────────────────────────────
 export function useMe() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+
   return useQuery({
     queryKey: authKeys.me,
     queryFn: () => authService.me(),

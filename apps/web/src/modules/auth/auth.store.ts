@@ -3,36 +3,28 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 import { immer } from 'zustand/middleware/immer'
 import type { AuthUser, AuthTokens, UserRole } from '@khetly/types'
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
 interface AuthState {
   user: AuthUser | null
   tokens: AuthTokens | null
   isAuthenticated: boolean
-  isHydrated: boolean // true once zustand-persist has rehydrated from localStorage
-  // Ephemeral OTP flow state — NOT persisted
+  isHydrated: boolean
+  // OTP context — stored temporarily between send and verify
   otpPhone: string | null
   otpRole: UserRole | null
-}
 
-interface AuthActions {
+  // Actions
   setUser: (user: AuthUser, tokens: AuthTokens) => void
   setTokens: (tokens: AuthTokens) => void
-  setHydrated: (v: boolean) => void
+  updateUser: (partial: Partial<AuthUser>) => void
+  logout: () => void
   setOtpContext: (phone: string, role: UserRole) => void
   clearOtpContext: () => void
-  updateUser: (patch: Partial<AuthUser>) => void
-  logout: () => void
+  setHydrated: () => void
 }
 
-type AuthStore = AuthState & AuthActions
-
-// ─── Store ────────────────────────────────────────────────────────────────────
-
-export const useAuthStore = create<AuthStore>()(
+export const useAuthStore = create<AuthState>()(
   persist(
     immer((set) => ({
-      // ── State ──
       user: null,
       tokens: null,
       isAuthenticated: false,
@@ -40,74 +32,63 @@ export const useAuthStore = create<AuthStore>()(
       otpPhone: null,
       otpRole: null,
 
-      // ── Actions ──
       setUser: (user, tokens) =>
-        set((s) => {
-          s.user = user
-          s.tokens = tokens
-          s.isAuthenticated = true
+        set((state) => {
+          state.user = user
+          state.tokens = tokens
+          state.isAuthenticated = true
         }),
 
       setTokens: (tokens) =>
-        set((s) => {
-          s.tokens = tokens
+        set((state) => {
+          state.tokens = tokens
         }),
 
-      setHydrated: (v) =>
-        set((s) => {
-          s.isHydrated = v
-        }),
-
-      setOtpContext: (phone, role) =>
-        set((s) => {
-          s.otpPhone = phone
-          s.otpRole = role
-        }),
-
-      clearOtpContext: () =>
-        set((s) => {
-          s.otpPhone = null
-          s.otpRole = null
-        }),
-
-      updateUser: (patch) =>
-        set((s) => {
-          if (s.user) Object.assign(s.user, patch)
+      updateUser: (partial) =>
+        set((state) => {
+          if (state.user) {
+            Object.assign(state.user, partial)
+          }
         }),
 
       logout: () =>
-        set((s) => {
-          s.user = null
-          s.tokens = null
-          s.isAuthenticated = false
-          s.otpPhone = null
-          s.otpRole = null
+        set((state) => {
+          state.user = null
+          state.tokens = null
+          state.isAuthenticated = false
+          state.otpPhone = null
+          state.otpRole = null
+        }),
+
+      setOtpContext: (phone, role) =>
+        set((state) => {
+          state.otpPhone = phone
+          state.otpRole = role
+        }),
+
+      clearOtpContext: () =>
+        set((state) => {
+          state.otpPhone = null
+          state.otpRole = null
+        }),
+
+      setHydrated: () =>
+        set((state) => {
+          state.isHydrated = true
         }),
     })),
     {
       name: 'khetly-auth',
       storage: createJSONStorage(() => localStorage),
-      // Only persist auth state — not transient OTP state
-      partialize: (s) => ({
-        user: s.user,
-        tokens: s.tokens,
-        isAuthenticated: s.isAuthenticated,
+      // Only persist user + tokens, not OTP context
+      partialize: (state) => ({
+        user: state.user,
+        tokens: state.tokens,
+        isAuthenticated: state.isAuthenticated,
       }),
       onRehydrateStorage: () => (state) => {
-        state?.setHydrated(true)
+        state?.setHydrated()
       },
     }
   )
 )
-
-// ─── Selectors ────────────────────────────────────────────────────────────────
-
-export const selectUser = (s: AuthStore) => s.user
-export const selectTokens = (s: AuthStore) => s.tokens
-export const selectIsAuthenticated = (s: AuthStore) => s.isAuthenticated
-export const selectIsHydrated = (s: AuthStore) => s.isHydrated
-export const selectRole = (s: AuthStore) => s.user?.role ?? null
-export const selectIsFarmer = (s: AuthStore) => s.user?.role === 'FARMER'
-export const selectIsAdmin = (s: AuthStore) => s.user?.role === 'ADMIN'
-export const selectOtpPhone = (s: AuthStore) => s.otpPhone
-export const selectOtpRole = (s: AuthStore) => s.otpRole

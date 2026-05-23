@@ -7,11 +7,9 @@ import { env } from '@config/env'
 import type { UserRole } from '@khetly/types'
 
 // ─── Send OTP ─────────────────────────────────────────────────────────────────
-
 export async function sendOtp(rawPhone: string, role: UserRole = 'RENTER') {
   const phone = normalisePhone(rawPhone)
 
-  // Upsert user — create if new, return existing
   const user = await prisma.user.upsert({
     where: { phone },
     update: {},
@@ -24,13 +22,11 @@ export async function sendOtp(rawPhone: string, role: UserRole = 'RENTER') {
   return {
     maskedPhone: result.maskedPhone,
     expiresInSeconds: result.expiresInSeconds,
-    // Only expose raw OTP in dev mode
     ...(env.NODE_ENV !== 'production' && { devOtp: result.code }),
   }
 }
 
-// ─── Verify OTP ───────────────────────────────────────────────────────────────
-
+// ─── Verify OTP & login ───────────────────────────────────────────────────────
 export async function verifyOtpAndLogin(rawPhone: string, code: string, role: UserRole) {
   const phone = normalisePhone(rawPhone)
 
@@ -40,24 +36,29 @@ export async function verifyOtpAndLogin(rawPhone: string, code: string, role: Us
   const valid = await verifyOtp(phone, code)
   if (!valid) throw new AppError('Invalid or expired OTP', 401, 'INVALID_OTP')
 
-  // Update role if it changed (e.g. first time farmer)
-  const isNewUser = !user.name
+  const isNewUser = !user.name || user.name.trim() === ''
+
   const updatedUser = await prisma.user.update({
     where: { id: user.id },
     data: { role, isVerified: true },
+    select: {
+      id: true, phone: true, role: true, name: true,
+      isVerified: true, avatarUrl: true, preferredLanguage: true, createdAt: true,
+    },
   })
 
   const tokens = await issueTokens(updatedUser.id, updatedUser.phone, updatedUser.role as UserRole)
 
+  // Return exactly the shape the frontend expects
   return {
     user: {
       id: updatedUser.id,
       phone: updatedUser.phone,
-      role: updatedUser.role,
-      name: updatedUser.name,
+      role: updatedUser.role as UserRole,
+      name: updatedUser.name ?? '',
       isVerified: updatedUser.isVerified,
-      avatarUrl: updatedUser.avatarUrl,
-      preferredLanguage: updatedUser.preferredLanguage,
+      avatarUrl: updatedUser.avatarUrl ?? undefined,
+      preferredLanguage: updatedUser.preferredLanguage as 'en' | 'hi',
       createdAt: updatedUser.createdAt.toISOString(),
     },
     tokens,
@@ -66,7 +67,6 @@ export async function verifyOtpAndLogin(rawPhone: string, code: string, role: Us
 }
 
 // ─── Refresh tokens ───────────────────────────────────────────────────────────
-
 export async function refreshTokens(token: string) {
   let payload
   try {
@@ -79,7 +79,6 @@ export async function refreshTokens(token: string) {
     throw new AppError('Invalid token type', 401, 'INVALID_TOKEN')
   }
 
-  // Check token exists in DB (rotation check)
   const stored = await prisma.refreshToken.findUnique({ where: { token } })
   if (!stored || stored.expiresAt < new Date()) {
     throw new AppError('Refresh token expired or revoked', 401, 'TOKEN_EXPIRED')
@@ -91,19 +90,16 @@ export async function refreshTokens(token: string) {
   })
   if (!user) throw new AppError('User not found', 404, 'NOT_FOUND')
 
-  // Rotate — delete old, issue new
   await prisma.refreshToken.delete({ where: { token } })
   return issueTokens(user.id, user.phone, user.role as UserRole)
 }
 
 // ─── Logout ───────────────────────────────────────────────────────────────────
-
 export async function logout(userId: string) {
   await prisma.refreshToken.deleteMany({ where: { userId } })
 }
 
 // ─── Get me ───────────────────────────────────────────────────────────────────
-
 export async function getMe(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -113,16 +109,25 @@ export async function getMe(userId: string) {
     },
   })
   if (!user) throw new AppError('User not found', 404, 'NOT_FOUND')
-  return { ...user, createdAt: user.createdAt.toISOString() }
+
+  return {
+    id: user.id,
+    phone: user.phone,
+    role: user.role as UserRole,
+    name: user.name ?? '',
+    isVerified: user.isVerified,
+    avatarUrl: user.avatarUrl ?? undefined,
+    preferredLanguage: user.preferredLanguage as 'en' | 'hi',
+    createdAt: user.createdAt.toISOString(),
+  }
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
+// ─── Internal helper ──────────────────────────────────────────────────────────
 async function issueTokens(userId: string, phone: string, role: UserRole) {
   const accessToken = signAccessToken({ sub: userId, phone, role })
   const refreshToken = signRefreshToken({ sub: userId, phone, role })
 
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) // 30 days
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
   await prisma.refreshToken.create({
     data: { userId, token: refreshToken, expiresAt },
   })

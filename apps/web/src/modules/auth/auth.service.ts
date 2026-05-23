@@ -1,24 +1,35 @@
 import { apiClient } from '@lib/api-client'
 import type {
-  AuthResponse,
-  AuthTokens,
   OtpSendPayload,
   OtpSendResponse,
   OtpVerifyPayload,
+  AuthResponse,
+  AuthTokens,
   AuthUser,
+  UserRole,
 } from '@khetly/types'
 
+// Note: apiClient interceptor already unwraps { success, data } → returns data directly
+// So these functions receive the inner payload without needing .data
+
 export const authService = {
-  sendOtp: (payload: OtpSendPayload) =>
-    apiClient.post<OtpSendResponse>('/auth/otp/send', payload) as Promise<OtpSendResponse>,
+  sendOtp: (payload: OtpSendPayload & { role?: UserRole }): Promise<OtpSendResponse> => {
+    return apiClient.post('/auth/otp/send', payload) as Promise<OtpSendResponse>
+  },
 
-  verifyOtp: (payload: OtpVerifyPayload) =>
-    apiClient.post<AuthResponse>('/auth/otp/verify', payload) as Promise<AuthResponse>,
+  verifyOtp: (payload: OtpVerifyPayload): Promise<AuthResponse> => {
+    return apiClient.post('/auth/otp/verify', payload) as Promise<AuthResponse>
+  },
 
-  refreshTokens: (refreshToken: string) =>
-    apiClient.post<AuthTokens>('/auth/token/refresh', { refreshToken }) as Promise<AuthTokens>,
+  refreshTokens: (refreshToken: string): Promise<AuthTokens> => {
+    return apiClient.post('/auth/token/refresh', { refreshToken }) as Promise<AuthTokens>
+  },
 
-  logout: () => apiClient.post('/auth/logout') as Promise<void>,
+  logout: (): Promise<void> => {
+    return apiClient.post('/auth/logout') as Promise<void>
+  },
 
-  me: () => apiClient.get<AuthUser>('/auth/me') as Promise<AuthUser>,
+  me: (): Promise<AuthUser> => {
+    return apiClient.get('/auth/me') as Promise<AuthUser>
+  },
 }
